@@ -1,4 +1,5 @@
 import { query } from '../config/database';
+import type { PoolClient } from 'pg';
 
 interface AuditInput {
   actorType: 'admin' | 'customer' | 'system';
@@ -12,8 +13,9 @@ interface AuditInput {
   userAgent?: string | null;
 }
 
-export async function writeAudit(input: AuditInput): Promise<void> {
-  await query(
+export async function writeAudit(input: AuditInput, client?: PoolClient): Promise<void> {
+  const execute = client ? client.query.bind(client) : query;
+  await execute(
     `INSERT INTO audit_logs
       (actor_type, actor_id, action, entity_type, entity_id, before_data, after_data, ip_address, user_agent)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,

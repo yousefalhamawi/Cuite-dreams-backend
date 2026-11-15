@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { query, withTransaction } from '../config/database';
-import { notFound, badRequest } from '../utils/errors';
+import { notFound, badRequest, conflict } from '../utils/errors';
 import { writeAudit } from './audit.service';
 
 export async function listZones(activeOnly = true) {
@@ -139,26 +139,52 @@ export async function upsertShippingRule(
   return rows[0];
 }
 
-export async function setZoneActive(
+export async function updateZone(
   zoneId: string,
-  isActive: boolean,
+  changes: { name?: string; is_active?: boolean },
   adminId: string,
 ) {
-  const { rows } = await query(
-    `UPDATE shipping_zones SET is_active = $1 WHERE id = $2 RETURNING *`,
-    [isActive, zoneId],
-  );
-  if (!rows[0]) throw notFound('Shipping zone not found');
-  if (isActive === false && rows[0].code === 'SY') {
-    throw badRequest('Cannot deactivate Syria shipping zone');
-  }
-  await writeAudit({
-    actorType: 'admin',
-    actorId: adminId,
-    action: 'shipping_zone.update',
-    entityType: 'shipping_zones',
-    entityId: zoneId,
-    afterData: rows[0],
+  return withTransaction(async (client) => {
+    const { rows: [before] } = await client.query(
+      'SELECT * FROM shipping_zones WHERE id = $1 FOR UPDATE', [zoneId],
+    );
+    if (!before) throw notFound('Shipping zone not found');
+    if (changes.is_active === false && before.code === 'SY') {
+      throw badRequest('Cannot deactivate Syria shipping zone');
+    }
+    const { rows: [after] } = await client.query(
+      `UPDATE shipping_zones
+       SET name = COALESCE($2, name), is_active = COALESCE($3, is_active)
+       WHERE id = $1 RETURNING *`,
+      [zoneId, changes.name ?? null, changes.is_active ?? null],
+    );
+    await writeAudit({
+      actorType: 'admin', actorId: adminId, action: 'shipping_zone.update',
+      entityType: 'shipping_zones', entityId: zoneId, beforeData: before, afterData: after,
+    }, client);
+    return after;
   });
-  return rows[0];
+}
+
+export async function deleteZone(zoneId: string, adminId: string) {
+  try {
+    await withTransaction(async (client) => {
+      const { rows: [zone] } = await client.query(
+        'SELECT * FROM shipping_zones WHERE id = $1 FOR UPDATE', [zoneId],
+      );
+      if (!zone) throw notFound('Shipping zone not found');
+      if (zone.code === 'SY') throw conflict('Cannot delete the default Syria shipping zone');
+      await client.query('DELETE FROM shipping_rules WHERE zone_id = $1', [zoneId]);
+      await client.query('DELETE FROM shipping_zones WHERE id = $1', [zoneId]);
+      await writeAudit({
+        actorType: 'admin', actorId: adminId, action: 'shipping_zone.delete',
+        entityType: 'shipping_zones', entityId: zoneId, beforeData: zone,
+      }, client);
+    });
+  } catch (error) {
+    if ((error as { code?: string })?.code === '23503') {
+      throw conflict('Shipping zone is referenced by existing records');
+    }
+    throw error;
+  }
 }

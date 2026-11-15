@@ -900,6 +900,38 @@
  *       201:
  *         description: Area created
  *
+ * /shipping/zones/{id}:
+ *   parameters:
+ *     - in: path
+ *       name: id
+ *       required: true
+ *       schema: { type: string, format: uuid }
+ *   patch:
+ *     tags: [Shipping, Admin]
+ *     security: [{ AdminBearer: [] }]
+ *     summary: Rename or change the activation status of a shipping zone
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             minProperties: 1
+ *             properties:
+ *               name: { type: string, minLength: 2, maxLength: 120 }
+ *               is_active: { type: boolean }
+ *     responses:
+ *       200: { description: Zone updated }
+ *       404: { description: Zone not found }
+ *   delete:
+ *     tags: [Shipping, Admin]
+ *     security: [{ AdminBearer: [] }]
+ *     summary: Delete a shipping zone
+ *     responses:
+ *       204: { description: Zone deleted }
+ *       404: { description: Zone not found }
+ *       409: { description: Default zone or zone referenced by existing records }
+ *
  * /shipping/zones/{id}/neighborhoods:
  *   put:
  *     tags: [Shipping, Admin]

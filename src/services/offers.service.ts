@@ -1,5 +1,5 @@
 import { query, withTransaction } from '../config/database';
-import { notFound } from '../utils/errors';
+import { badRequest, notFound } from '../utils/errors';
 import { writeAudit } from './audit.service';
 import { slugifyEn, uniqueSlug } from '../utils/slug';
 
@@ -154,42 +154,56 @@ export async function patchOffer(
   adminId: string,
 ) {
   const allowed = ['name', 'description', 'image_url', 'start_date', 'end_date', 'is_active'] as const;
-  const sets: string[] = [];
-  const vals: unknown[] = [];
-  let i = 1;
-  for (const key of allowed) {
-    if (Object.prototype.hasOwnProperty.call(patch, key)) {
-      sets.push(`${key} = $${i++}`);
-      vals.push(patch[key]);
+  return withTransaction(async (client) => {
+    const before = await client.query('SELECT * FROM offers WHERE id = $1 FOR UPDATE', [id]);
+    if (!before.rows[0]) throw notFound('Offer not found');
+    const start = new Date(String(patch.start_date ?? before.rows[0].start_date));
+    const end = new Date(String(patch.end_date ?? before.rows[0].end_date));
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) {
+      throw badRequest('Offer end date must be after start date');
     }
-  }
-  if (sets.length === 0) {
-    const { rows } = await query(`SELECT * FROM offers WHERE id = $1`, [id]);
-    if (!rows[0]) throw notFound('Offer not found');
-    return rows[0];
-  }
-  const before = await query(`SELECT * FROM offers WHERE id = $1`, [id]);
-  if (!before.rows[0]) throw notFound('Offer not found');
-  vals.push(id);
-  const { rows } = await query(
-    `UPDATE offers SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`,
-    vals,
-  );
-  await writeAudit({
-    actorType: 'admin',
-    actorId: adminId,
-    action: 'offer.update',
-    entityType: 'offers',
-    entityId: id,
-    beforeData: before.rows[0],
-    afterData: rows[0],
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    let i = 1;
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        sets.push(`${key} = $${i++}`);
+        vals.push(patch[key]);
+      }
+    }
+    let after = before.rows[0];
+    if (sets.length > 0) {
+      vals.push(id);
+      const { rows } = await client.query(
+        `UPDATE offers SET ${sets.join(', ')} WHERE id = $${i} RETURNING *`, vals,
+      );
+      after = rows[0];
+    }
+    if (Array.isArray(patch.products)) {
+      await client.query('DELETE FROM offer_products WHERE offer_id = $1', [id]);
+      for (const product of patch.products as Array<{ product_id: string; offer_rate: number }>) {
+        await client.query(
+          'INSERT INTO offer_products (offer_id, product_id, offer_rate) VALUES ($1, $2, $3)',
+          [id, product.product_id, product.offer_rate],
+        );
+      }
+    }
+    await writeAudit({
+      actorType: 'admin',
+      actorId: adminId,
+      action: 'offer.update',
+      entityType: 'offers',
+      entityId: id,
+      beforeData: before.rows[0],
+      afterData: { ...after, ...(patch.products ? { products: patch.products } : {}) },
+    }, client);
+    return after;
   });
-  return rows[0];
 }
 
 export async function deleteOffer(id: string, adminId: string) {
   return withTransaction(async (client) => {
-    const { rows } = await client.query(`SELECT * FROM offers WHERE id = $1`, [id]);
+    const { rows } = await client.query(`SELECT * FROM offers WHERE id = $1 FOR UPDATE`, [id]);
     if (!rows[0]) throw notFound('Offer not found');
 
     await client.query(`DELETE FROM offer_products WHERE offer_id = $1`, [id]);
@@ -202,7 +216,7 @@ export async function deleteOffer(id: string, adminId: string) {
       entityType: 'offers',
       entityId: id,
       beforeData: rows[0],
-    });
+    }, client);
     return rows[0];
   });
 }
@@ -265,7 +279,7 @@ export async function listCouponsAdmin(filters: { page?: number; limit?: number 
 
 export async function deleteCoupon(id: string, adminId: string) {
   return withTransaction(async (client) => {
-    const { rows } = await client.query(`SELECT * FROM coupons WHERE id = $1`, [id]);
+    const { rows } = await client.query(`SELECT * FROM coupons WHERE id = $1 FOR UPDATE`, [id]);
     if (!rows[0]) throw notFound('Coupon not found');
 
     await client.query(`DELETE FROM coupon_usage WHERE coupon_id = $1`, [id]);
@@ -278,7 +292,7 @@ export async function deleteCoupon(id: string, adminId: string) {
       entityType: 'coupons',
       entityId: id,
       beforeData: rows[0],
-    });
+    }, client);
     return rows[0];
   });
 }

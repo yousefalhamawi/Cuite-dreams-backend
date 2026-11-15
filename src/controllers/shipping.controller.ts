@@ -33,11 +33,16 @@ export const upsertRule = asyncHandler(async (req: Request, res: Response) => {
   sendCreated(res, row);
 });
 
-export const setZoneActive = asyncHandler(async (req: Request, res: Response) => {
-  const row = await shipping.setZoneActive(
+export const updateZone = asyncHandler(async (req: Request, res: Response) => {
+  const row = await shipping.updateZone(
     req.params.id as string,
-    Boolean(req.body.is_active),
+    req.body,
     req.admin!.id,
   );
   sendSuccess(res, row);
+});
+
+export const deleteZone = asyncHandler(async (req: Request, res: Response) => {
+  await shipping.deleteZone(req.params.id as string, req.admin!.id);
+  res.sendStatus(204);
 });

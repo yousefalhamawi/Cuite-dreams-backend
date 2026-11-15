@@ -207,7 +207,10 @@ export const offerCreateSchema = z.object({
     .optional(),
 });
 
-export const offerPatchSchema = offerCreateSchema.omit({ products: true }).partial();
+export const offerPatchSchema = offerCreateSchema.partial().refine(
+  (body) => !body.products || new Set(body.products.map((product) => product.product_id)).size === body.products.length,
+  'Offer products must be unique',
+);
 
 export const exchangeRateUpdateSchema = z.object({
   syp_per_usd: z.number().positive().max(1_000_000),

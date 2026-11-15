@@ -58,8 +58,18 @@ router.patch(
   requireAdmin(),
   writeLimiter,
   validate(uuidParam, 'params'),
-  validate(z.object({ is_active: z.boolean() })),
-  shipping.setZoneActive,
+  validate(z.object({
+    name: z.string().trim().min(2).max(120).optional(),
+    is_active: z.boolean().optional(),
+  }).refine((body) => body.name !== undefined || body.is_active !== undefined, 'Provide a name or activation status')),
+  shipping.updateZone,
+);
+router.delete(
+  '/zones/:id',
+  requireAdmin(),
+  writeLimiter,
+  validate(uuidParam, 'params'),
+  shipping.deleteZone,
 );
 
 export default router;
